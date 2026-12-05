@@ -336,7 +336,26 @@ async function removeDoc(col,id){const o={...S[col]};delete o[id];S[col]=o;persi
 
 const fv=(k,n,fb)=>D[k]&&n in D[k]?D[k][n]:fb;
 const fc=(k,n,v,fb)=>D[k]&&(n+':'+v) in D[k]?D[k][n+':'+v]:fb;
-function storeDraft(f){const o={};for(const el of f.elements){if(!el.name)continue;if(el.type==='checkbox')o[el.name+':'+el.value]=el.checked;else o[el.name]=el.value}D[f.dataset.k]=o}
+function storeDraft(f){const o={};for(const el of f.elements){if(!el.name)continue;if(el.type==='checkbox')o[el.name+':'+el.value]=el.checked;else o[el.name]=el.value}D[f.dataset.k]=o;
+ if(f.dataset.f==='run'||f.dataset.f==='rec'){const k=f.dataset.k;DR[k]={f:f.dataset.f,date:k.slice(3),v:o,t:Date.now()};lsSet('drafts',DR);const n=f.querySelector('.autonote');if(n)n.innerHTML=autoNote(k)}}
+/* ---------- Salvataggio automatico ----------
+   Corsa e check-in: ogni modifica resta come bozza sul telefono (sopravvive anche se chiudi l'app) e,
+   se per 1 ora non la tocchi, viene salvata da sola come se avessi premuto Salva. */
+const AUTO_MS=36e5;let DR={};
+const hhmm=t=>{const d=new Date(t);return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
+function autoNote(k){const d=DR[k];if(!d)return '';if(d.f==='run'&&num(d.v.km)==null)return '✎ Bozza salvata sul telefono. Scrivi i km: poi si salva da sola dopo 1 ora, oppure premi Salva.';
+ return `✎ Bozza salvata sul telefono: si conferma da sola alle <b>${hhmm(d.t+AUTO_MS)}</b> se non la modifichi, oppure premi Salva.`}
+function runFromVals(date,v){const fi=info(date),inP=inPlan(fi),r0=inP?runFor(fi.w,fi.dow):null,run=r0&&r0.t!=='core'?r0:null,km=num(v.km);if(km==null)return null;const old=S.runs[date]||{};
+ return {...old,date,w:inP?fi.w:null,t:run?run.t:(old.t&&old.t!=='libera'&&!inP?old.t:'libera'),plan:run?run.km:null,km,min:num(v.min),hr:num(v.hr),hrmax:num(v.hrmax),pain:+(v.pain??0)||0,worse:!!v['worse:on'],
+  flags:[0,1,2,3].filter(i=>v['flag:'+i]),note:String(v.note??old.note??'').slice(0,600),shoe:'shoe' in v?(v.shoe||null):(old.shoe||null),src:old.src||'manual',ts:Date.now()}}
+function recFromVals(date,v){const data={...(S.rec[date]||{}),date,ts:Date.now()};
+ for(const n of ['sleep','rhr','hrv','q','en','sore','st'])if(n in v)data[n]=num(v[n]);if(data.sleep!=null)data.sleep=Math.min(24,Math.max(0,data.sleep));
+ if('note' in v)data.note=String(v.note).slice(0,600);if(['sleep','rhr','q','en','sore','st','hrv'].every(n=>data[n]==null)&&!data.note)return null;return data}
+const dropDraft=k=>{delete D[k];if(DR[k]){delete DR[k];lsSet('drafts',DR)}};
+function commitDue(){const now=Date.now();let n=0;
+ for(const [k,d] of Object.entries(DR)){if(now-d.t<AUTO_MS)continue;const col=d.f==='run'?'runs':'rec',data=d.f==='run'?runFromVals(d.date,d.v):recFromVals(d.date,d.v);
+  if(!data){if(now-d.t>7*864e5)dropDraft(k);continue}S[col]={...S[col],[d.date]:{...data,auto:1}};persist(col);dropDraft(k);n++}
+ if(n){render();toast(n===1?'Dati salvati in automatico':n+' bozze salvate in automatico')}}
 
 function lastFor(k,before){return Object.values(S.gym).filter(g=>g.date<before&&g.ex&&g.ex[k]&&g.ex[k].length).sort((a,b)=>a.date<b.date?1:-1)[0]}
 function suggest(e,sets){if(!sets)return null;const r=sets.map(s=>s[1]);
@@ -491,7 +510,7 @@ function runCard(run){
  const pain=+fv(k,'pain',r.pain??0)||0,worse=fc(k,'worse','on',!!r.worse),flags=FLAGS.map((_,i)=>fc(k,'flag',String(i),(r.flags||[]).includes(i)));
  const s=sema({pain,worse,flags:flags.filter(Boolean)});
  const acts=Object.values(S.acts).filter(a=>a.date===sel),st=lsGet('strava')||{};
- const src=acts.length?`<div class="src"><b>Da ${esc([...new Set(acts.map(a=>SRCN[a.src]||'import'))].join(' e '))}</b> · ${acts.map(a=>`${esc(a.name||'Corsa')}: ${esc(fnum(a.km))} km${a.min?' in '+esc(mmss(a.min*60))+' · '+esc(mmss(a.min*60/a.km))+'/km':''}${a.elev?' · +'+esc(a.elev)+' m':''}${a.cad?' · '+esc(a.cad)+' passi/min':''}`).join('<br>')}${r.pain==null?'<br><b>Aggiungi dolore e segnali, poi salva.</b>':''}</div>`
+ const src=acts.length?`<div class="src"><b>Da ${esc([...new Set(acts.map(a=>SRCN[a.src]||'import'))].join(' e '))}</b> · ${acts.map(a=>`${esc(a.name||'Corsa')}: ${esc(fnum(a.km))} km${a.min?' in '+esc(mmss(a.min*60))+' · '+esc(mmss(a.min*60/a.km))+'/km':''}${a.elev?' · +'+esc(a.elev)+' m':''}${a.cad?' · '+esc(a.cad)+' passi/min':''}`).join('<br>')}${r.pain==null?(r.imp&&Date.now()-r.imp<AUTO_MS?`<br><b>Aggiungi dolore e segnali se serve:</b> altrimenti alle ${hhmm(r.imp+AUTO_MS)} la corsa resta salvata così.`:'<br>Salvata in automatico, dolore non indicato. Se hai avuto fastidi, segnalali qui sotto e salva.'):''}</div>`
   :sel>todayIso()?'':`<div class="imp"><span class="small">Hai corso con Strava o con l'Apple Watch?</span><span class="btns" style="margin:0"><button type="button" data-goto="fitness">Da Apple Salute</button>${st.refresh?'<button type="button" data-st="sync">Sincronizza Strava</button>':'<button type="button" data-goto="gpx">Da Strava</button>'}</span></div>`;
  return `<section class="card run"><div class="cardhead"><span class="tag">${run?'Corsa · mattina':'Corsa'}</span><span class="tag ghost">${T.n}</span></div>
  ${run?`<div class="big"><b>${fnum(run.km)}</b><span>km</span></div><h2>${esc(run.d)}</h2>${wkView(run,easy?easyWorkout(run):workout(run))}
@@ -513,7 +532,7 @@ function runCard(run){
  <fieldset><legend>Segnali d'allarme</legend>${FLAGS.map((t,i)=>`<label class="chk"><input type="checkbox" name="flag" value="${i}"${flags[i]?' checked':''}>${t}</label>`).join('')}</fieldset>
  <label>Note<textarea name="note" rows="2">${v('note',r.note)}</textarea></label>
  <div class="sema ${s.c}">${s.t}</div>
- <div class="row"><span class="small pace">${pace(num(fv(k,'km',r.km)),num(fv(k,'min',r.min)))}</span><span class="btns" style="margin:0">${r.date?`<button type="button" class="danger" data-del="runs">${delArm==='runs/'+sel?'Conferma: elimina':'Elimina'}</button>`:''}<button class="btn red" type="submit">${r.date&&r.pain!=null?'Aggiorna':'Salva corsa'}</button></span></div></form></section>`}
+ <p class="small autonote" aria-live="polite">${autoNote(k)}</p><div class="row"><span class="small pace">${pace(num(fv(k,'km',r.km)),num(fv(k,'min',r.min)))}</span><span class="btns" style="margin:0">${r.date?`<button type="button" class="danger" data-del="runs">${delArm==='runs/'+sel?'Conferma: elimina':'Elimina'}</button>`:''}<button class="btn red" type="submit">${r.date&&r.pain!=null?'Aggiorna':'Salva corsa'}</button></span></div></form></section>`}
 
 function resCard(rs,f){
  const k='res'+sel,sv=S.res[sel]||{},done=sv.blocks||[];
@@ -672,6 +691,7 @@ function recCard(full){
  ${sel5(k,'sore','Indolenzimento',x.sore)}${full?sel5(k,'st','Stress',x.st):''}</div>
  ${full?`<label>Note<textarea name="note" rows="2">${v('note',x.note)}</textarea></label>`:''}
  ${rd?`<div class="sema ${rd.c}">${rd.t}</div>`:''}
+ <p class="small autonote" aria-live="polite">${autoNote(k)}</p>
  <div class="row"><span class="small">${full?'':'<a href="#recupero" style="color:var(--sl)">Check-in completo e grafici</a>'}</span><button class="btn sl" type="submit">${x.date?'Aggiorna':'Salva check-in'}</button></div></form></section>`}
 
 function vOggi(){
@@ -875,7 +895,7 @@ function mergeActs(list){const touched=new Set(),acts={...S.acts};let n=0;
  for(const d of touched){const r=runs[d],day=Object.values(acts).filter(a=>a.date===d),f=info(d),p0=inPlan(f)?runFor(f.w,f.dow):null,p=p0&&p0.t!=='core'?p0:null;
   const km=day.reduce((s,a)=>s+a.km,0),min=day.reduce((s,a)=>s+(a.min||0),0),hw=day.filter(a=>a.hr&&a.min),hm=hw.reduce((s,a)=>s+a.min,0);
   const fromS={km:r1(km),min:r1(min)||null,hr:hm?Math.round(hw.reduce((s,a)=>s+a.hr*a.min,0)/hm):null,hrmax:Math.max(0,...day.map(a=>a.hrmax||0))||null,elev:day.some(a=>a.elev!=null)?day.reduce((s,a)=>s+(a.elev||0),0):null};
-  const base={shoe:r&&r.shoe||defShoe(),date:d,w:inPlan(f)?f.w:null,t:r&&r.t||(p?p.t:'libera'),plan:p?p.km:null,sids:day.map(a=>a.id),name:day.map(a=>a.name).join(' + ')};
+  const base={imp:r&&r.imp||Date.now(),shoe:r&&r.shoe||defShoe(),date:d,w:inPlan(f)?f.w:null,t:r&&r.t||(p?p.t:'libera'),plan:p?p.km:null,sids:day.map(a=>a.id),name:day.map(a=>a.name).join(' + ')};
   if(r&&!isAuto(r.src)){const fill={};for(const k in fromS)if(r[k]==null||r[k]==='')fill[k]=fromS[k];runs[d]={...r,...fill,sids:base.sids}}
   else runs[d]={...(r||{}),...base,...fromS,src:r&&r.src||day[0].src||'strava',ts:Date.now()}}
  S.runs=runs;persist('acts');persist('runs');return n}
@@ -1148,16 +1168,10 @@ view.addEventListener('submit',async e=>{e.preventDefault();const f=e.target,el=
   const past=el.namedItem('past');if(past&&past.checked){const rs={...S.runs};for(const [d,r] of Object.entries(rs))if(!r.shoe)rs[d]={...r,shoe:id};S.runs=rs;persist('runs')}
   SHED=null;render();toast('Scarpe salvate');return}
  if(f.dataset.f==='run'){const r0=inP?runFor(fi.w,fi.dow):null,run=r0&&r0.t!=='core'?r0:null,km=num(el.namedItem('km').value);if(km==null){toast('Inserisci i km');return}
-  const old=S.runs[sel]||{};
-  const data={...old,date:sel,w:inP?fi.w:null,t:run?run.t:'libera',plan:run?run.km:null,km,min:num(el.namedItem('min').value),hr:num(el.namedItem('hr').value),hrmax:num(el.namedItem('hrmax').value),
-   pain:+el.namedItem('pain').value,worse:el.namedItem('worse').checked,flags:[...f.querySelectorAll('[name=flag]:checked')].map(c=>+c.value),note:el.namedItem('note').value.slice(0,600),shoe:(el.namedItem('shoe')||{}).value||null,src:old.src||'manual',ts:Date.now()};
-  if(await save('runs',sel,data)){delete D[f.dataset.k];render()}return}
- if(f.dataset.f==='rec'){const g=n=>el.namedItem(n),data={...(S.rec[sel]||{}),date:sel,ts:Date.now()};
-  for(const n of ['sleep','rhr','hrv','q','en','sore','st']){const x=g(n);if(x)data[n]=num(x.value)}
-  if(data.sleep!=null)data.sleep=Math.min(24,Math.max(0,data.sleep));
-  if(g('note'))data.note=g('note').value.slice(0,600);
-  if(['sleep','rhr','q','en','sore','st','hrv'].every(n=>data[n]==null)&&!data.note){toast('Compila almeno un campo');return}
-  if(await save('rec',sel,data)){delete D[f.dataset.k];render()}return}
+  storeDraft(f);const data=runFromVals(sel,D[f.dataset.k]);delete data.auto;
+  dropDraft(f.dataset.k);if(await save('runs',sel,data))render();return}
+ if(f.dataset.f==='rec'){storeDraft(f);const data=recFromVals(sel,D[f.dataset.k]);if(!data){toast('Compila almeno un campo');return}delete data.auto;
+  dropDraft(f.dataset.k);if(await save('rec',sel,data))render();return}
  if(f.dataset.f==='st'){const cid=el.namedItem('cid').value.trim(),secret=el.namedItem('secret').value.trim();
   if(!cid||!secret){toast('Inserisci Client ID e Client Secret');return}stSet({cid,secret});stConnect();return}
  if(f.dataset.f==='res'){const data={date:sel,w:fi.w,blocks:[...f.querySelectorAll('[name=b]:checked')].map(c=>+c.value),rpe:num(el.namedItem('rpe').value),note:el.namedItem('note').value.slice(0,600),ts:Date.now()};
@@ -1182,6 +1196,8 @@ if(!canStore)note('Questo browser non permette di salvare (navigazione privata?)
 if(lsGet('seeded')&&!lsGet('unseeded')){const ex=['A · Push','B · Pull','C · Gambe','D · Upper'],used=new Set(Object.values(S.gym).map(g=>g.tpl));
  for(const [id,t] of Object.entries(S.templates))if(ex.includes(t.name)&&!used.has(id))delete S.templates[id];persist('templates');lsSet('unseeded',1)}
 if(!lsGet('shoeSeed')){if(!Object.keys(S.shoes).length){S.shoes={['s'+rid()]:{name:'Joma Victory 7',col:'nero e giallo fluo',start:0,limit:700,def:true,retired:false,added:todayIso()}};persist('shoes')}lsSet('shoeSeed',1)}
+DR=lsGet('drafts')||{};for(const [k,d] of Object.entries(DR))if(d&&d.v)D[k]=d.v;commitDue();setInterval(commitDue,6e4);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')commitDue()});
 render();
 if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
 (async()=>{const q=new URLSearchParams(location.search);
