@@ -328,7 +328,7 @@ const lsSet=(k,v)=>{try{localStorage.setItem(LS+k,JSON.stringify(v));return true
 let canStore=true;
 function loadAll(){try{localStorage.setItem(LS+'t','1');localStorage.removeItem(LS+'t')}catch(e){canStore=false}
  for(const c of COLS)S[c]=lsGet(c)||{};S.cps=lsGet('meta')||{}}
-function persist(col){const ok=col==='meta'?lsSet('meta',S.cps):lsSet(col,S[col]);
+function persist(col){const ok=col==='meta'?lsSet('meta',S.cps):lsSet(col,S[col]);if(ok)coachSoon();
  if(!ok)note(canStore?'Spazio del browser esaurito: esporta un backup da Progressi e libera spazio.':'Questo browser non permette di salvare (navigazione privata?): i dati restano solo finché la pagina è aperta.');return ok}
 async function save(col,id,data,quiet){if(col==='meta')S.cps=data;else S[col]={...S[col],[id]:data};
  const ok=persist(col);render();if(!quiet&&ok)toast('Salvato');return true}
@@ -830,7 +830,8 @@ function vProg(){
  <details${st.cid?' open':''}><summary>Hai un codice da Strava?</summary><p class="small">Serve solo se, dopo l'autorizzazione, Strava ti ha riportato in Safari invece che nell'app. Inserisci prima Client ID e Secret qui sopra.</p><div class="grid2"><label>Codice<input id="stcode" autocomplete="off" autocapitalize="off" spellcheck="false"></label></div><div class="btns"><button type="button" class="btn red" data-st="code">Usa il codice</button></div></details><p class="small">Le credenziali restano solo su questo dispositivo e servono solo a parlare con Strava.</p>`}
  </details>
  <h3 class="sub">Backup</h3><p class="small">I dati vivono in questo browser. Esporta un backup ogni tanto, e per passarli da un dispositivo all'altro. Importare unisce i dati: quelli dello stesso giorno vengono sostituiti dal backup.</p>
- <div class="btns"><button data-bk="export">Esporta backup</button><label class="btn">Importa backup<input type="file" accept=".json,application/json" data-file="json" hidden></label></div></section>`;
+ <div class="btns"><button data-bk="export">Esporta backup</button><label class="btn">Importa backup<input type="file" accept=".json,application/json" data-file="json" hidden></label></div>
+ ${coachSection()}</section>`;
  return h}
 
 /* Grafico a linea in SVG: pts=[{date,v}], o={unit,fmt,inv,time,band,cls,min0,empty}. Si ridisegna con la larghezza del contenitore */
@@ -1064,6 +1065,27 @@ function shoeCard(){const L=shoeList(),act=L.filter(x=>!x.retired),old=L.filter(
  ${form||'<div class="btns"><button class="btn red" data-sh="new">Aggiungi scarpe</button></div>'}
  ${old.length?`<details><summary>In pensione (${old.length})</summary>${old.map(row).join('')}</details>`:''}</section>`}
 /* ---------- Backup ---------- */
+/* ---------- Coach ----------
+   Invia l'archivio completo (lo stesso del backup) al server del coach su Claude.
+   Indirizzo e chiave restano solo su questo dispositivo: non finiscono nel backup né nel codice. */
+const cGet=()=>lsGet('coach')||{},cSet=o=>lsSet('coach',{...cGet(),...o});
+var cTimer=null,cBusy=false;
+function backupObj(){const data={};for(const c of COLS)data[c]=S[c];data.meta=S.cps;return {app:'roma27',v:1,exported:new Date().toISOString(),data}}
+function coachSoon(){if(!cGet().url)return;clearTimeout(cTimer);cTimer=setTimeout(()=>coachSend(false),8000)}
+async function coachSend(manual){const c=cGet();if(!c.url||!c.key){if(manual)toast('Inserisci indirizzo e chiave del coach');return}
+ if(cBusy)return;cBusy=true;
+ try{const r=await fetch(c.url+'/ingest/dada-run',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+c.key},body:JSON.stringify(backupObj())});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(r.status===401?'chiave non valida':(j.error||'il server ha risposto '+r.status));
+  cSet({last:Date.now(),err:null});if(manual)toast(`Coach aggiornato: ${j.runs} corse, ${j.gym} sedute`)}
+ catch(e){cSet({err:e instanceof TypeError?'server non raggiungibile':String(e.message||e)});if(manual)note('Invio al coach non riuscito: '+cGet().err)}
+ finally{cBusy=false;if(manual&&location.hash==='#progressi')render()}}
+function coachDue(maxAge){const c=cGet();if(c.url&&c.key&&(!c.last||Date.now()-c.last>maxAge))coachSend(false)}
+function coachSection(){const c=cGet(),when=c.last?new Date(c.last):null;
+ const stato=c.err?`<b>Ultimo invio non riuscito:</b> ${esc(c.err)}.`:when?`Ultimo invio: ${esc(when.toLocaleDateString('it-IT',{day:'numeric',month:'short'}))} alle ${esc(hhmm(c.last))}.`:c.url?'Nessun invio ancora.':'';
+ return `<h3 class="sub">Coach</h3><p class="small">Manda corse, palestra, recupero e schede al tuo coach su Claude. Dopo ogni salvataggio l'invio parte da solo. Indirizzo e chiave restano solo su questo dispositivo.</p>
+ <form data-f="coach" data-k="coach"><div class="grid2"><label>Indirizzo del coach<input name="url" type="url" inputmode="url" placeholder="https://coach.nome.workers.dev" value="${esc(fv('coach','url',c.url||''))}" autocomplete="off" autocapitalize="off" spellcheck="false"></label><label>Chiave<input name="key" type="password" value="${esc(fv('coach','key',c.key||''))}" autocomplete="off"></label></div>
+ <div class="btns"><button class="btn red">${c.url?'Salva e invia':'Collega'}</button>${c.url?'<button type="button" data-coach="send">Invia ora</button><button type="button" data-coach="off">Scollega</button>':''}</div></form>${stato?`<p class="small">${stato}</p>`:''}`}
 function exportBackup(){const data={};for(const c of COLS)data[c]=S[c];data.meta=S.cps;
  const b=new Blob([JSON.stringify({app:'roma27',v:1,exported:new Date().toISOString(),data},null,1)],{type:'application/json'});
  const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='roma2027-backup-'+todayIso()+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
@@ -1109,6 +1131,7 @@ view.addEventListener('click',async e=>{const b=e.target.closest('[data-a],[data
  if(b.dataset.del){const k=b.dataset.del+'/'+sel;if(delArm===k){delArm=null;delete D['run'+sel];await removeDoc('runs',sel)}else{delArm=k;render()}return}
  if(b.dataset.more){allRuns=!allRuns;render();return}
  if(b.dataset.bk==='export'){exportBackup();return}
+ if(b.dataset.coach){if(b.dataset.coach==='send')await coachSend(true);else{lsSet('coach',{});delete D.coach;render();toast('Coach scollegato')}return}
  if(b.dataset.st){const a=b.dataset.st;
   if(a==='sync'||a==='all')await stSync(a==='all');
   else if(a==='copy'){try{await navigator.clipboard.writeText(STCODE);toast('Codice copiato')}catch(e){toast('Tieni premuto sul codice per copiarlo')}}
@@ -1167,6 +1190,9 @@ view.addEventListener('submit',async e=>{e.preventDefault();const f=e.target,el=
   const o={...S.shoes};if(def)for(const k2 in o)o[k2]={...o[k2],def:false};o[id]={...(o[id]||{added:todayIso()}),name,col:(el.namedItem('col').value||'').trim().slice(0,40),start,limit,def,retired:(o[id]||{}).retired||false};S.shoes=o;persist('shoes');
   const past=el.namedItem('past');if(past&&past.checked){const rs={...S.runs};for(const [d,r] of Object.entries(rs))if(!r.shoe)rs[d]={...r,shoe:id};S.runs=rs;persist('runs')}
   SHED=null;render();toast('Scarpe salvate');return}
+ if(f.dataset.f==='coach'){const url=el.namedItem('url').value.trim().replace(/\/+$/,''),key=el.namedItem('key').value.trim();
+  if(!/^(https:\/\/[^\s/]+|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)$/.test(url)||!key){toast('Serve un indirizzo https e la chiave');return}
+  lsSet('coach',{url,key});delete D[f.dataset.k];render();await coachSend(true);return}
  if(f.dataset.f==='run'){const r0=inP?runFor(fi.w,fi.dow):null,run=r0&&r0.t!=='core'?r0:null,km=num(el.namedItem('km').value);if(km==null){toast('Inserisci i km');return}
   storeDraft(f);const data=runFromVals(sel,D[f.dataset.k]);delete data.auto;
   dropDraft(f.dataset.k);if(await save('runs',sel,data))render();return}
@@ -1197,9 +1223,10 @@ if(lsGet('seeded')&&!lsGet('unseeded')){const ex=['A · Push','B · Pull','C · 
  for(const [id,t] of Object.entries(S.templates))if(ex.includes(t.name)&&!used.has(id))delete S.templates[id];persist('templates');lsSet('unseeded',1)}
 if(!lsGet('shoeSeed')){if(!Object.keys(S.shoes).length){S.shoes={['s'+rid()]:{name:'Joma Victory 7',col:'nero e giallo fluo',start:0,limit:700,def:true,retired:false,added:todayIso()}};persist('shoes')}lsSet('shoeSeed',1)}
 DR=lsGet('drafts')||{};for(const [k,d] of Object.entries(DR))if(d&&d.v)D[k]=d.v;commitDue();setInterval(commitDue,6e4);
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')commitDue()});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){commitDue();coachDue(36e5)}});
 render();
 if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
+coachDue(6*36e5);
 (async()=>{const q=new URLSearchParams(location.search);
  if(q.get('state')==='roma27'&&(q.get('code')||q.get('error'))){history.replaceState(null,'',location.pathname+'#progressi');render();
   if(q.get('error')){note('Collegamento a Strava annullato.');return}
