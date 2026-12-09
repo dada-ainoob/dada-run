@@ -1083,8 +1083,8 @@ async function coachSend(manual){const c=cGet();if(!c.url||!c.key){if(manual)toa
 function coachDue(maxAge){const c=cGet();if(c.url&&c.key&&(!c.last||Date.now()-c.last>maxAge))coachSend(false)}
 function coachSection(){const c=cGet(),when=c.last?new Date(c.last):null;
  const stato=c.err?`<b>Ultimo invio non riuscito:</b> ${esc(c.err)}.`:when?`Ultimo invio: ${esc(when.toLocaleDateString('it-IT',{day:'numeric',month:'short'}))} alle ${esc(hhmm(c.last))}.`:c.url?'Nessun invio ancora.':'';
- return `<h3 class="sub">Coach</h3><p class="small">Manda corse, palestra, recupero e schede al tuo coach su Claude. Dopo ogni salvataggio l'invio parte da solo. Indirizzo e chiave restano solo su questo dispositivo.</p>
- <form data-f="coach" data-k="coach"><div class="grid2"><label>Indirizzo del coach<input name="url" type="url" inputmode="url" placeholder="https://coach.nome.workers.dev" value="${esc(fv('coach','url',c.url||''))}" autocomplete="off" autocapitalize="off" spellcheck="false"></label><label>Chiave<input name="key" type="password" value="${esc(fv('coach','key',c.key||''))}" autocomplete="off"></label></div>
+ return `<h3 class="sub">Coach</h3><p class="small">Manda corse, palestra, recupero e schede al tuo coach su Claude. Dopo ogni salvataggio l'invio parte da solo. Indirizzo e chiave restano solo su questo dispositivo. Al posto della chiave puoi scrivere il codice di abbinamento a 6 cifre.</p>
+ <form data-f="coach" data-k="coach"><div class="grid2"><label>Indirizzo del coach<input name="url" type="url" inputmode="url" placeholder="https://coach.nome.workers.dev" value="${esc(fv('coach','url',c.url||''))}" autocomplete="off" autocapitalize="off" spellcheck="false"></label><label>Chiave o codice a 6 cifre<input name="key" type="text" value="${esc(fv('coach','key',c.key?'••••••••':''))}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label></div>
  <div class="btns"><button class="btn red">${c.url?'Salva e invia':'Collega'}</button>${c.url?'<button type="button" data-coach="send">Invia ora</button><button type="button" data-coach="off">Scollega</button>':''}</div></form>${stato?`<p class="small">${stato}</p>`:''}`}
 function exportBackup(){const data={};for(const c of COLS)data[c]=S[c];data.meta=S.cps;
  const b=new Blob([JSON.stringify({app:'roma27',v:1,exported:new Date().toISOString(),data},null,1)],{type:'application/json'});
@@ -1108,7 +1108,7 @@ function render(){
 
 
 const view=$('#view');
-view.addEventListener('click',async e=>{const b=e.target.closest('[data-a],[data-d],[data-cp],[data-t],[data-x],[data-add],[data-del],[data-st],[data-bk],[data-more],[data-tm],[data-easy],[data-go],[data-ovw],[data-share],[data-goto],[data-sh]');if(!b)return;
+view.addEventListener('click',async e=>{const b=e.target.closest('[data-coach],[data-a],[data-d],[data-cp],[data-t],[data-x],[data-add],[data-del],[data-st],[data-bk],[data-more],[data-tm],[data-easy],[data-go],[data-ovw],[data-share],[data-goto],[data-sh]');if(!b)return;
  if(b.dataset.sh){const a=b.dataset.sh,id=b.dataset.id,x=S.shoes[id];
   if(a==='new'){SHED={isNew:true,id:'s'+rid(),name:'',start:'',limit:'700',def:!defShoe()};render();document.getElementById('scarpe')?.scrollIntoView();return}
   if(a==='edit'&&x){SHED={id,col:x.col||'',name:x.name||'',start:x.start?fnum(x.start):'',limit:String(x.limit||700),def:!!x.def};render();document.getElementById('scarpe')?.scrollIntoView();return}
@@ -1190,8 +1190,11 @@ view.addEventListener('submit',async e=>{e.preventDefault();const f=e.target,el=
   const o={...S.shoes};if(def)for(const k2 in o)o[k2]={...o[k2],def:false};o[id]={...(o[id]||{added:todayIso()}),name,col:(el.namedItem('col').value||'').trim().slice(0,40),start,limit,def,retired:(o[id]||{}).retired||false};S.shoes=o;persist('shoes');
   const past=el.namedItem('past');if(past&&past.checked){const rs={...S.runs};for(const [d,r] of Object.entries(rs))if(!r.shoe)rs[d]={...r,shoe:id};S.runs=rs;persist('runs')}
   SHED=null;render();toast('Scarpe salvate');return}
- if(f.dataset.f==='coach'){const url=el.namedItem('url').value.trim().replace(/\/+$/,''),key=el.namedItem('key').value.trim();
+ if(f.dataset.f==='coach'){const url=el.namedItem('url').value.trim().replace(/\/(mcp|ingest|dashboard)\b.*$/,'').replace(/\/+$/,'');let key=el.namedItem('key').value.trim().replace(/^Bearer\s+/i,'');if(/^•+$/.test(key))key=cGet().key||'';
+  const fromUrl=key.match(/\/mcp\/([A-Za-z0-9]+)/);if(fromUrl)key=fromUrl[1];
   if(!/^(https:\/\/[^\s/]+|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)$/.test(url)||!key){toast('Serve un indirizzo https e la chiave');return}
+  if(/^\d{3}\s?\d{3}$/.test(key)){try{const r=await fetch(url+'/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:key.replace(/\s/g,'')})});const j=await r.json().catch(()=>({}));
+    if(!r.ok||!j.key){toast(j.error||'Codice non valido');return}key=j.key}catch(e){toast('Server non raggiungibile');return}}
   lsSet('coach',{url,key});delete D[f.dataset.k];render();await coachSend(true);return}
  if(f.dataset.f==='run'){const r0=inP?runFor(fi.w,fi.dow):null,run=r0&&r0.t!=='core'?r0:null,km=num(el.namedItem('km').value);if(km==null){toast('Inserisci i km');return}
   storeDraft(f);const data=runFromVals(sel,D[f.dataset.k]);delete data.auto;
